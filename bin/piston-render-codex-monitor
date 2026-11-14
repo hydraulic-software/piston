@@ -212,7 +212,7 @@ def load_todos(day: str) -> list[dict]:
 def load_run_summaries() -> list[dict]:
     summaries = []
     for path in sorted(RUN_LOG_DIR.glob("*.summary.json")):
-        match = re.match(r"(\d{8}T\d{6})-(mail|timer|nightly)\.summary\.json$", path.name)
+        match = re.match(r"(\d{8}T\d{6})-(mail|timer|dream|nightly)\.summary\.json$", path.name)
         if not match:
             continue
         try:

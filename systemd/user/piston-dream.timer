@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly creative exploration wakeup
+
+[Timer]
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=15m
+Persistent=true
+Unit=piston-dream.service
+
+[Install]
+WantedBy=timers.target

@@ -3,7 +3,7 @@ set -euo pipefail
 
 mode="${1:-}"
 if [[ -z "${mode}" ]]; then
-  echo "usage: $0 <mail|timer|nightly>" >&2
+  echo "usage: $0 <mail|timer|dream|nightly>" >&2
   exit 64
 fi
 
@@ -16,6 +16,9 @@ case "${mode}" in
     ;;
   nightly)
     prompt="The time is $(date). Nightly maintenance wakeup: consolidate notes and memory, organize the home directory and thematic wiki, review the rolling todo list, and see if any safe cleanup or follow-up work should be prepared for tomorrow. Notice repeated, stable workflows that deserve a narrowly scoped new or updated skill; do not create skills merely to copy notes or wiki content."
+    ;;
+  dream)
+    prompt="The time is $(date). Creative exploration wakeup: this is dedicated time to dream, study, and explore ideas that might be useful for your organization, not a maintenance or todo-status check. Follow your curiosity beyond the current backlog: learn something unfamiliar, connect distant subjects, challenge an assumption, or try a small local experiment. Ideas can be speculative and need not concern the main product. Choose depth over a forced list of ideas; surprising negative results and abandoned ideas are useful too. You may consult earlier exploration notes to develop a thread, but deliberately seek fresh outside context rather than merely recycling operational notes. Preserve a concise dated exploration note under ~/notes/dreams with what you explored, the connections or evidence, uncertainties, and any promising next experiment. Distinguish speculation from established facts; do not claim subjective experiences or actual dreams. Existing authority, privacy, spending, external-contact and production-change boundaries still apply; keep experiments local and reversible. Do not automatically turn every idea into a todo or send routine nightly emails; surface something to the owner when it has earned their attention."
     ;;
   *)
     echo "unknown mode: ${mode}" >&2
@@ -165,7 +168,16 @@ if [[ "${mode}" == "timer" && -x "${schedule_helper}" ]]; then
 fi
 
 run_status=0
-if codex exec resume --last "${common_args[@]}" -o "${message_file}" "${prompt}" >"${transcript_file}" 2>&1; then
+if [[ "${mode}" == "dream" ]]; then
+  # Fresh context without replacing the normal resumable work conversation.
+  # Our transcript and structured summary still retain the exploration outcome.
+  if codex exec --ephemeral "${common_args[@]}" -o "${message_file}" "${prompt}" >"${transcript_file}" 2>&1; then
+    log "fresh creative exploration completed"
+  else
+    run_status=$?
+    log "creative exploration failed with exit ${run_status}"
+  fi
+elif codex exec resume --last "${common_args[@]}" -o "${message_file}" "${prompt}" >"${transcript_file}" 2>&1; then
   log "resumed latest Codex session"
 else
   log "resume failed, starting fresh non-interactive run"

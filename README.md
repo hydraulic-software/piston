@@ -25,7 +25,7 @@ Copy mode is recommended for a first evaluation. Once the setup is understood, [
 
 ## Included Components
 
-- `bin/piston-codex-runner`: non-interactive mail, timer, and nightly Codex entrypoint
+- `bin/piston-codex-runner`: non-interactive mail, timer, dream, and nightly Codex entrypoint
 - `bin/piston-autonomy-scheduler`: changes timer cadence based on active/background todos
 - `bin/piston-mail-filter`: optional sender-domain filter that delivers RFC822 messages into Maildir
 - `bin/piston-render-codex-monitor` and `bin/piston-watch-codex-monitor`: private activity pages with incremental refreshes
@@ -170,7 +170,7 @@ updates; monitor mail queues. Existing messages are not automatically replayed.
 
 ## Safety Model
 
-Piston deliberately uses the Unix account as its security boundary. On every mail, timer, and nightly invocation, `piston-codex-runner` passes Codex `--dangerously-bypass-approvals-and-sandbox`; there is no supported mode in which the runner relies on Codex's own approvals or filesystem sandbox.
+Piston deliberately uses the Unix account as its security boundary. On every mail, timer, dream, and nightly invocation, `piston-codex-runner` passes Codex `--dangerously-bypass-approvals-and-sandbox`; there is no supported mode in which the runner relies on Codex's own approvals or filesystem sandbox.
 
 Install Piston only in a dedicated account prepared for that trust model. Before enabling unattended wakeups:
 
@@ -195,7 +195,24 @@ This performs Python syntax checks, unit tests, shell syntax checks, a throwaway
 
 ## Scope And Known Opinions
 
-The mail/timer/nightly loop, todo board, and monitor are the reusable core. `piston-review-followup` and `profiles/hq-axiom/` are examples from the original deployment and remain intentionally opinionated around its repository naming and workflow. They are safe to ignore or adapt.
+The mail/timer/dream/nightly loop, todo board, and monitor are the reusable core. `piston-review-followup` and `profiles/hq-axiom/` are examples from the original deployment and remain intentionally opinionated around its repository naming and workflow. They are safe to ignore or adapt.
+
+## Creative exploration
+
+`piston-dream.timer` is an optional, separate nightly exploration session, scheduled
+at 02:30 with up to 15 minutes of jitter (host local time), before the default
+03:30 maintenance window. Enable it with `systemctl --user enable --now piston-dream.timer`
+after installing/updating units. Disable the experiment with
+`systemctl --user disable --now piston-dream.timer`.
+
+The `dream` runner mode shares the normal lock and version/model checks but starts
+a fresh `codex exec --ephemeral` conversation: it neither resumes the work thread
+nor replaces the latest resumable conversation. It receives no nightly todo
+snapshot. Transcripts and structured run summaries are still retained by Piston;
+dated exploration notes live in `~/notes/dreams`. The prompt encourages study,
+unexpected connections and small local experiments, not mandatory idea lists or
+daily status emails. Existing permissions and privacy boundaries are unchanged.
+Sessions can queue behind other work; the clock times do not guarantee ordering.
 
 More detail:
 

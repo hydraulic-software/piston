@@ -87,7 +87,7 @@ if [[ ! -e "$tmpdir/codex/skills/markdown-email/SKILL.md" ]]; then
   exit 1
 fi
 
-for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-nightly.service piston-nightly.timer; do
+for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-dream.service piston-dream.timer piston-nightly.service piston-nightly.timer; do
   target="$tmpdir/home/.config/systemd/user/$unit"
   if [[ ! -e "$target" ]]; then
     echo "missing installed user unit: $target" >&2
@@ -121,7 +121,7 @@ if [[ -e "$tmpdir/codex/skills/markdown-email" || -L "$tmpdir/codex/skills/markd
   exit 1
 fi
 
-for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-nightly.service piston-nightly.timer; do
+for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-dream.service piston-dream.timer piston-nightly.service piston-nightly.timer; do
   target="$tmpdir/home/.config/systemd/user/$unit"
   if [[ -e "$target" || -L "$target" ]]; then
     echo "user unit still present after uninstall: $target" >&2
@@ -160,7 +160,7 @@ for helper in piston-autonomy-scheduler piston-backfill-codex-summaries piston-c
   fi
 done
 
-for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-nightly.service piston-nightly.timer; do
+for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.service piston-mail.path piston-mail.service piston-dream.service piston-dream.timer piston-nightly.service piston-nightly.timer; do
   target="$tmpdir2/home/.config/systemd/user/$unit"
   legacy="$tmpdir2/home/.config/systemd/user/axiom-${unit#piston-}"
   if [[ ! -L "$target" || ! -L "$legacy" || ! -e "$legacy" ]]; then
@@ -168,5 +168,35 @@ for unit in piston-autonomy.service piston-autonomy.timer piston-codex-monitor.s
     exit 1
   fi
 done
+
+# Exercise the real runner without invoking a model or changing a live session.
+# A creative wakeup must not resume/replace the operational conversation.
+cat > "$tmpdir2/home/.local/bin/codex" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "--version" ]]; then
+  echo "codex-cli $RUNNER_TEST_VERSION"
+  exit 0
+fi
+printf '%s\n' "$@" > "$RUNNER_TEST_ARGS"
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "-o" ]]; then
+    printf 'Explored an unfamiliar connection.\n' > "$2"
+    break
+  fi
+  shift
+done
+EOF
+chmod +x "$tmpdir2/home/.local/bin/codex"
+HOME="$tmpdir2/home" RUNNER_TEST_VERSION="$(<"$REPO_ROOT/config/codex-version")" \
+  RUNNER_TEST_ARGS="$tmpdir2/dream-args" \
+  "$tmpdir2/home/.local/bin/piston-codex-runner" dream > "$tmpdir2/dream-log"
+grep -qx -- '--ephemeral' "$tmpdir2/dream-args"
+if grep -qx -- 'resume' "$tmpdir2/dream-args"; then
+  echo 'creative exploration resumed the operational session' >&2
+  exit 1
+fi
+grep -q 'Creative exploration wakeup' "$tmpdir2/dream-args"
+grep -q 'fresh creative exploration completed' "$tmpdir2/dream-log"
+grep -q '"mode": "dream"' "$tmpdir2/home/.local/state/piston/runs/"*-dream.summary.json
 
 echo "piston checks passed"
