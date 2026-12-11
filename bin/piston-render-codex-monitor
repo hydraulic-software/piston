@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 import json
 import os
 import sqlite3
@@ -221,7 +222,7 @@ def load_run_summaries() -> list[dict]:
             continue
         ts = dt.datetime.strptime(match.group(1), "%Y%m%dT%H%M%S").astimezone().timestamp()
         mode = match.group(2)
-        kind = {"mail": "mail", "timer": "autonomy", "nightly": "other"}.get(mode, "other")
+        kind = {"mail": "mail", "timer": "autonomy", "dream": "dream", "nightly": "other"}.get(mode, "other")
         summaries.append(
             {
                 "path": path,
@@ -254,6 +255,34 @@ def apply_structured_summaries(wakeups: list[dict]) -> None:
         if headline:
             wakeup["headline"] = summarize_text(headline, 160)
             wakeup["used_structured_summary"] = True
+
+
+def dream_wakeups(since: dt.datetime | None = None) -> list[dict]:
+    """Ephemeral runs have no rollout; publish their retained summary instead."""
+    wakeups = []
+    for summary in load_run_summaries():
+        if summary["mode"] != "dream":
+            continue
+        at = dt.datetime.fromtimestamp(summary["ts"]).astimezone()
+        if since is not None and at < since:
+            continue
+        payload = json.loads(summary["path"].read_text())
+        try:
+            end = max(at.timestamp(), iso_to_local_dt(payload["generated_at"]).timestamp())
+        except (KeyError, ValueError, TypeError):
+            end = at.timestamp() + 60
+        message = payload.get("final_message") or payload.get("run_error") or "No final message captured."
+        entry = {"kind": "message", "role": "final", "when": dt_string(at),
+                 "plain": message, "html": render_markdown(html.escape(message))}
+        wakeups.append({"id": summary["path"].stem, "thread_id": "ephemeral-dream",
+            "thread_title": "Creative exploration", "cwd": "~", "model": "ephemeral",
+            "prompt": summary["prompt"], "kind": "dream", "start_iso": dt_string(at),
+            "end_iso": dt_string(dt.datetime.fromtimestamp(end).astimezone()),
+            "start_ts": at.timestamp(), "end_ts": max(end, at.timestamp() + 60),
+            "day": at.strftime("%Y-%m-%d"), "display_entries": [entry],
+            "headline": summary["headline"] or "Creative exploration",
+            "tooltip": summary["headline"], "context": "Retained summary · ephemeral session (no rollout)"})
+    return wakeups
 
 
 def write_favicon() -> None:
@@ -358,6 +387,8 @@ def tool_detail(name: str, body: str) -> str:
 
 def wakeup_kind(prompt: str) -> str:
     lowered = prompt.lower()
+    if "creative exploration wakeup:" in lowered:
+        return "dream"
     if "mail" in lowered:
         return "mail"
     if "autonomous" in lowered:
@@ -696,6 +727,10 @@ def build_days(since: dt.datetime | None = None) -> list[dict]:
     # Summary sidecars are global to the monitor, not per thread. Loading them
     # once avoids tens of thousands of file reads on every refresh.
     apply_structured_summaries(wakeups)
+    # Older/future runners may retain a dream rollout. Never double-count it.
+    wakeups.extend(dream for dream in dream_wakeups(since) if not any(
+        wakeup["kind"] == "dream" and abs(wakeup["start_ts"] - dream["start_ts"]) < 900
+        for wakeup in wakeups))
     wakeups.sort(key=lambda item: item["start_ts"], reverse=True)
 
     day_map: dict[str, list[dict]] = {}
@@ -797,6 +832,7 @@ def write_index(days: list[dict]) -> None:
     .mail {{ background: #ff7a00; }}
     .autonomy {{ background: #00a7d8; }}
     .other {{ background: #ffd400; }}
+    .dream {{ background: #b893ff; }}
   </style>
 </head>
 <body>
@@ -830,6 +866,7 @@ def write_index(days: list[dict]) -> None:
 
     async function refresh() {{
       const response = await fetch('./index.json?ts=' + Date.now(), {{ cache: 'no-store' }});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
       const nextSignature = JSON.stringify([data.generated_at, data.days.length]);
       if (nextSignature === signature) return;
@@ -837,8 +874,13 @@ def write_index(days: list[dict]) -> None:
       daysEl.innerHTML = data.days.map(renderDay).join('');
     }}
 
-    refresh();
-    setInterval(refresh, 5000);
+    // Schedule after settlement: slow headers/bodies must never overlap polls.
+    async function poll() {{
+      try {{ await refresh(); }}
+      catch (error) {{ console.warn('Monitor refresh failed', error); }}
+      finally {{ setTimeout(poll, 5000); }}
+    }}
+    poll();
   </script>
 </body>
 </html>
@@ -879,12 +921,14 @@ def day_shell(day: str) -> str:
     .segment.mail {{ background: var(--mail); }}
     .segment.autonomy {{ background: var(--autonomy); }}
     .segment.other {{ background: var(--other); }}
+    .segment.dream {{ background: #b893ff; }}
     .segment.shade-1 {{ filter: brightness(0.88); }}
     .legend {{ display: flex; gap: 12px; margin-top: 6px; color: var(--muted); font-size: 0.78rem; flex-wrap: wrap; }}
     .legend span::before {{ content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 999px; vertical-align: middle; }}
     .legend .mail::before {{ background: var(--mail); }}
     .legend .autonomy::before {{ background: var(--autonomy); }}
     .legend .other::before {{ background: var(--other); }}
+    .legend .dream::before {{ background: #b893ff; }}
     .todos {{ margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }}
     .todos-head {{ display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 6px; }}
     .todos-head h2 {{ margin: 0; font-size: 0.95rem; }}
@@ -983,6 +1027,7 @@ def day_shell(day: str) -> str:
           <span class="mail">mail</span>
           <span class="autonomy">autonomy</span>
           <span class="other">other</span>
+          <span class="dream">creative exploration</span>
         </div>
       `;
     }}
@@ -1097,6 +1142,7 @@ def day_shell(day: str) -> str:
 
     async function refresh() {{
       const response = await fetch('./{day}.json?ts=' + Date.now(), {{ cache: 'no-store' }});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
       statusEl.textContent = 'Updated ' + data.generated_at;
       const nextSignature = JSON.stringify([data.generated_at, data.wakeups.length, data.wakeups[0]?.end_iso || '']);
@@ -1122,12 +1168,31 @@ def day_shell(day: str) -> str:
       }});
     }}
 
-    refresh();
-    setInterval(refresh, 5000);
+    async function poll() {{
+      try {{ await refresh(); }}
+      catch (error) {{ statusEl.textContent = 'Refresh failed; retrying'; console.warn(error); }}
+      finally {{ setTimeout(poll, 5000); }}
+    }}
+    poll();
   </script>
 </body>
 </html>
 """
+
+
+def monitor_preview(value: object) -> object:
+    """Bound display strings, not source logs; image base64 can be megabytes."""
+    if isinstance(value, str):
+        value = re.sub(r"data:[\w.+/-]+;base64,[A-Za-z0-9+/=\s]{128,}",
+                       "[embedded binary omitted]", value)
+        if len(value) > 12000:
+            return value[:12000] + "\n[monitor preview truncated; full content retained in local run/session logs]"
+        return value
+    if isinstance(value, list):
+        return [monitor_preview(item) for item in value]
+    if isinstance(value, dict):
+        return {key: monitor_preview(item) for key, item in value.items()}
+    return value
 
 
 def write_day(day: dict) -> None:
@@ -1138,9 +1203,15 @@ def write_day(day: dict) -> None:
         "segments": day["segments"],
         "todos": day["todos"],
         "schedules": load_schedules(),
-        "wakeups": day["wakeups"],
+        # entries duplicates the entire display_entries tree and is not consumed
+        # by the browser. Keep only the bounded display representation on wire.
+        "wakeups": [monitor_preview({key: value for key, value in wakeup.items() if key != "entries"})
+                    for wakeup in day["wakeups"]],
     }
-    (OUTPUT_DIR / f"{day['day']}.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False))
+    target = OUTPUT_DIR / f"{day['day']}.json"
+    temporary = target.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False))
+    temporary.replace(target)
     (OUTPUT_DIR / f"{day['day']}.html").write_text(day_shell(day["day"]))
 
 

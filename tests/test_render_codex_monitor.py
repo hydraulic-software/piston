@@ -3,6 +3,7 @@ from importlib.machinery import SourceFileLoader
 import datetime as dt
 import json
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,84 @@ SPEC.loader.exec_module(MODULE)
 
 
 class RenderCodexMonitorTest(unittest.TestCase):
+    def test_wire_payload_bounds_binary_and_drops_duplicate_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = MODULE.OUTPUT_DIR
+            MODULE.OUTPUT_DIR = Path(directory)
+            try:
+                tool = {"kind": "tool", "output": "data:image/png;base64," + "A" * 1000000,
+                        "details": "x" * 1000000}
+                day = {"day": "2026-12-11", "segments": [], "todos": [],
+                       "wakeups": [{"entries": [tool], "display_entries": [tool]}]}
+                MODULE.write_day(day)
+                raw = (Path(directory) / '2026-12-11.json').read_text()
+                payload = json.loads(raw)
+                self.assertLess(len(raw), 20000)
+                self.assertNotIn('entries', payload['wakeups'][0])
+                self.assertIn('embedded binary omitted', raw)
+                self.assertIn('preview truncated', raw)
+                self.assertEqual(1000000, len(tool['details']))  # Source untouched.
+            finally:
+                MODULE.OUTPUT_DIR = old
+
+    def test_ephemeral_dream_has_visible_summary_and_date_filter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = MODULE.RUN_LOG_DIR
+            MODULE.RUN_LOG_DIR = Path(directory)
+            try:
+                (Path(directory) / '20261211T024155-dream.summary.json').write_text(json.dumps({
+                    'generated_at': '2026-12-11T03:00:00+00:00', 'headline': 'Explored recovery',
+                    'final_message': 'Useful result <script>bad</script>', 'prompt': 'Creative exploration wakeup:'}))
+                dreams = MODULE.dream_wakeups()
+                self.assertEqual(1, len(dreams))
+                self.assertEqual('dream', dreams[0]['kind'])
+                self.assertNotIn('<script>', dreams[0]['display_entries'][0]['html'])
+                self.assertIn('Useful result', dreams[0]['display_entries'][0]['html'])
+                self.assertEqual([], MODULE.dream_wakeups(dt.datetime(2027, 1, 1).astimezone()))
+            finally:
+                MODULE.RUN_LOG_DIR = old
+
+    def test_day_poll_waits_for_slow_body_and_retries_failure(self):
+        # Execute the actual generated polling function with a controlled fetch.
+        # Headers resolve first, but the body stays pending beyond poll cadence.
+        shell = MODULE.day_shell('2026-12-11')
+        script = shell.split('<script>')[1].split('</script>')[0]
+        self.assertNotIn('setInterval', script)
+        poll = script[script.index('async function poll()'):]
+        refresh = script[script.index('async function refresh()'):script.index('async function poll()')]
+        harness = '''
+const assert = require('node:assert/strict');
+let calls = 0, releaseHeaders, releaseBody, callbacks = [];
+const data = {generated_at: 'test', wakeups: []};
+let signature = JSON.stringify(['test', 0, '']);
+const statusEl = {};
+const console = {warn() {}};
+const setTimeout = fn => callbacks.push(fn);
+async function fetch() {
+ calls++;
+ if (calls === 2) throw new Error('network failure');
+ await new Promise(resolve => { releaseHeaders = resolve; });
+ return {ok: true, json: () => new Promise(resolve => { releaseBody = () => resolve(data); })};
+}
+'''
+        harness += refresh + poll + '''
+(async () => {
+ assert.equal(calls, 1);
+ assert.equal(callbacks.length, 0);
+ releaseHeaders();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(callbacks.length, 0);
+ releaseBody();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(callbacks.length, 1);
+ await callbacks.shift()();
+ assert.equal(calls, 2);
+ assert.equal(callbacks.length, 1);
+ assert.equal(statusEl.textContent, 'Refresh failed; retrying');
+})().catch(error => { process.stderr.write(String(error)); process.exitCode = 1; });
+'''
+        subprocess.run(['node', '-e', harness], check=True, capture_output=True, text=True)
+
     def test_command_cards_have_scoped_spacing_and_dividers(self):
         shell = MODULE.day_shell("2026-10-01")
         self.assertIn('<section class="tool-result">', shell)

@@ -51,6 +51,19 @@ paths and identity defaults:
 - rolling todo list
 - grouped tool output
 
+Creative exploration runs use ephemeral Codex sessions, so they have no session
+rollout. The monitor publishes their retained summary sidecars as distinct
+`dream` entries, including the final message and observed start/completion times.
+These are summary records, not reconstructed tool transcripts.
+
+Day JSON contains only the display-entry tree (not its duplicate raw entry
+tree). Display strings are capped at 12,000 characters with explicit truncation
+markers, and embedded data-URL binary is omitted. Full original run/session logs
+remain local and unchanged; the browser does not provide on-demand full logs.
+Day JSON is published by atomic replacement. Both index and day polling wait
+five seconds after the previous fetch/body/refresh settles, including failures,
+so slow responses do not accumulate concurrent requests.
+
 That is useful enough to share as-is, even though it is not yet a polished generic theming/configuration layer.
 
 The watcher performs one full render at startup and local-day rollover. During
